@@ -1,0 +1,40 @@
+[project]
+name = "snake-multi-player"
+version = "0.1.0"
+description = "Multiplayer Snake engine for a deep reinforcement learning course"
+requires-python = ">=3.11"
+dependencies = [
+    "gymnasium>=1.3.0",
+    "matplotlib>=3.11.2",
+    "numpy>=1.26",
+    # The window, to play or watch a round. Imported only by runner/pygame_ui.py, so a training
+    # loop never pays for it at import time.
+    "pygame>=2.6",
+    # The kernel for the assignment notebooks. Core, not an extra: a notebook can only import
+    # snake if its kernel runs inside this .venv, on the course's JupyterHub as everywhere else.
+    "ipykernel>=6",
+]
+
+[project.optional-dependencies]
+fast = ["numba>=0.59"]
+# What the course's JupyterHub already provides, for a machine of your own: JupyterLab, to open
+# the assignment notebooks.
+local = ["jupyterlab>=4"]
+# Project 02: the deep Q network. Optional because the default Linux wheel bundles CUDA (~4 GB);
+# students install it when the sheet says so. `uv sync --all-extras` (DEVELOPING.md) includes it.
+deep = ["torch>=2.5"]
+# Working on the project itself: tests and linting. See DEVELOPING.md.
+develop = ["pytest>=8", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/snake"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
