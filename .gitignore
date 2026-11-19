@@ -8,3 +8,6 @@ build/
 *.egg-info/
 
 # experiment outputs
+
+# editor settings: each machine has its own
+.vscode/
