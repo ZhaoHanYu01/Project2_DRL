@@ -9,6 +9,7 @@ build/
 
 # experiment outputs
 .cache/
+.runs/
 
 # editor settings: each machine has its own
 .vscode/

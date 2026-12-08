@@ -98,29 +98,32 @@ def bfs_first_step(
     step is restricted to ``allowed``; ties break toward the lowest direction index, so the
     result is deterministic.
     """
+    if not targets.any():
+        return None
     height, width = mask.shape
     hy, hx = head
-    first = np.full((height, width), -1, dtype=np.int8)
-    queue: deque[tuple[int, int]] = deque()
+    # Nested lists rather than the arrays: the loop reads one cell at a time, which costs several
+    # times as much through numpy. ``free`` is a copy, and a cell leaves it when it is visited.
+    free, wanted = mask.tolist(), targets.tolist()
+    queue: deque[tuple[int, int, int]] = deque()  # a cell, and the first step that led to it
 
     for d in allowed:
         y, x = hy + _DY[d], hx + _DX[d]
-        if 0 <= y < height and 0 <= x < width and mask[y, x] and first[y, x] < 0:
-            if targets[y, x]:
+        if 0 <= y < height and 0 <= x < width and free[y][x]:
+            if wanted[y][x]:
                 return d
-            first[y, x] = d
-            queue.append((y, x))
+            free[y][x] = False
+            queue.append((y, x, d))
 
     while queue:
-        y, x = queue.popleft()
-        came_from = int(first[y, x])
+        y, x, came_from = queue.popleft()
         for d in range(N_DIRECTIONS):
             ny, nx = y + _DY[d], x + _DX[d]
-            if 0 <= ny < height and 0 <= nx < width and mask[ny, nx] and first[ny, nx] < 0:
-                if targets[ny, nx]:
+            if 0 <= ny < height and 0 <= nx < width and free[ny][nx]:
+                if wanted[ny][nx]:
                     return came_from
-                first[ny, nx] = came_from
-                queue.append((ny, nx))
+                free[ny][nx] = False
+                queue.append((ny, nx, came_from))
     return None
 
 
