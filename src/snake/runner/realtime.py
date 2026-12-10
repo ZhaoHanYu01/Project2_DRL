@@ -6,8 +6,8 @@ tournament and an env are the same ``Game`` driven by three different clocks.
 
 The runner never touches an action. An input source latches its steering straight into the
 relay it drives, and the runner only learns *which* seats each source claims -- that is enough
-for the one check CLAUDE.md parks at this layer, a consequence of ``RelayControl`` coasting
-silently on ``ACTION_NONE`` when nobody feeds it:
+for the one check CLAUDE.md parks at this layer, a consequence of ``RelayControl`` going
+forward silently when nobody feeds it:
 
 * **the seat-roster check** -- every relay in the game is claimed by exactly one input source,
   and every claimed seat really is a relay. A caller that wires four external seats and feeds
@@ -130,7 +130,7 @@ class RealtimeRunner:
         if unclaimed:
             named = ", ".join(f"{p} ({controls[p]!r})" for p in unclaimed)
             raise ValueError(
-                f"no input source drives seat(s) {named}. An unfed relay coasts on ACTION_NONE "
+                f"no input source drives seat(s) {named}. An unfed relay goes forward "
                 "instead of raising, so the round would run and look fine while that seat never "
                 "steered -- which is why this is checked here rather than discovered later."
             )

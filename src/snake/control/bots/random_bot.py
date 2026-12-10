@@ -3,14 +3,14 @@
 import numpy as np
 
 from ..seat_info import SeatInfo
-from ._nav import BodyTrail, head_position, turnable_directions
+from ._nav import BodyTrail, head_position, relative_action, turnable_directions
 
 
 class RandomBot:
     """Moves at random; the floor every other bot must beat.
 
     Picks uniformly among the directions that are not a 180 into its own neck, and looks at the
-    board for nothing else -- walls and bodies included. The neck is the one thing a frame does not
+    board for nothing else -- walls and bodies included. The neck is the one thing a grid does not
     show, so it keeps a ``BodyTrail`` for it.
     """
 
@@ -22,6 +22,11 @@ class RandomBot:
         self.reset()
 
     def decide(self, obs: np.ndarray) -> int:
+        return relative_action(self._direction(obs[-1]), self.trail.back)
+
+    def _direction(self, obs: np.ndarray) -> int:
+        """The direction on the board to move in, from ``obs``, the board as it stands (one grid);
+        ``decide`` answers with the turn that leads there."""
         self.trail.update(obs, head_position(obs))
         options = turnable_directions(self.trail.back)
         return options[int(self.rng.integers(len(options)))]

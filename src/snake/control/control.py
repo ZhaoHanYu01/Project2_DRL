@@ -16,10 +16,10 @@ Two deliberate divergences from ``PlayerControl.hpp`` in the reference repo (``~
 * ``act`` **returns** an action rather than returning ``void`` and pushing commands into its own
   player. Our step takes an action array, so the control layer has to be pure -- which also makes
   a control trivially unit-testable.
-* ``start`` receives the seat's observation -- a fresh grid, not the mutable model. The reference
+* ``start`` receives the seat's observation -- a fresh array, not the mutable model. The reference
   hands every bot a non-const ``Board&``; a bot there could add objects to the board and cheat
   outright, and the only thing making that safe is that its one bot ignores the argument. Passing
-  the very grid the env hands an agent is what makes "the bots see exactly what students see"
+  the very array the env hands an agent is what makes "the bots see exactly what students see"
   enforceable rather than aspirational.
 """
 
@@ -27,7 +27,7 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
-from ..core.constants import ACTION_NONE, N_ACTIONS
+from .actions import FORWARD, N_SEAT_ACTIONS, expected
 
 # Distinguishes "never started" from "the bot returned None". A bot returning None must reach
 # Game._validated and be reported as "must return an int action" naming the control, not
@@ -60,8 +60,8 @@ class PlayerControl(ABC):
         self.index = int(index)
 
     def start(self, obs: np.ndarray) -> None:
-        """Begin deciding for the *next* tick from ``obs``, the board as it stands after the step
-        just played.
+        """Begin deciding for the *next* tick from ``obs``, the seat's observation after the step
+        just played: the board as it stands, and the board one tick earlier.
 
         A synchronous control finishes here; an asynchronous one returns at once and finishes in
         ``act``. Only called when ``needs_observation`` is True. Default: nothing.
@@ -144,7 +144,7 @@ class RelayControl(PlayerControl):
     observation worth building -- hence ``needs_observation = False``, the one cost declaration
     ``Game`` acts on.
 
-    An unfed latch coasts on ``ACTION_NONE`` rather than raising -- faithful to
+    An unfed latch goes forward rather than raising -- faithful to
     ``ExternalPlayerControl.cpp``, where unset is indistinguishable from an explicit no-op. The
     "caller forgot to latch" class of bug is caught one layer up, at the runner's arity check,
     which is where the reference puts it too.
@@ -154,7 +154,7 @@ class RelayControl(PlayerControl):
 
     def __init__(self, index: int):
         super().__init__(index)
-        self.pending = ACTION_NONE
+        self.pending = FORWARD
 
     def set_action(self, action: int) -> None:
         """Latch the action for the next tick. Overwrites anything not yet consumed.
@@ -168,21 +168,18 @@ class RelayControl(PlayerControl):
             value = int(action)
         except (TypeError, ValueError):
             raise TypeError(
-                f"{self!r} cannot latch {action!r}; an action must be an int in 0..{N_ACTIONS - 1}"
+                f"{self!r} cannot latch {action!r}; an action must be an int, and {expected()}"
             ) from None
-        if not 0 <= value < N_ACTIONS:
-            raise ValueError(
-                f"{self!r} cannot latch action {value}; actions must be in 0..{N_ACTIONS - 1} "
-                "(0=UP, 1=RIGHT, 2=DOWN, 3=LEFT, 4=NONE)"
-            )
+        if not 0 <= value < N_SEAT_ACTIONS:
+            raise ValueError(f"{self!r} cannot latch action {value}; {expected(value)}")
         self.pending = value
 
     def act(self) -> int:
-        action, self.pending = self.pending, ACTION_NONE
+        action, self.pending = self.pending, FORWARD
         return action
 
     def reset(self) -> None:
-        self.pending = ACTION_NONE
+        self.pending = FORWARD
 
 
 class ExternalControl(RelayControl):

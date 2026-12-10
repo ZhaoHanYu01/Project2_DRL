@@ -1,9 +1,13 @@
 """Grid navigation shared by the shipped bots.
 
-Everything here reads the observation grid and nothing else -- exactly what a student's agent is
-handed -- and the bots have no back channel to the board, which is what keeps "beat the greedy
-bot" a fair benchmark. What the grid does not show, a bot remembers: its heading
-and its tail come from ``BodyTrail``.
+Everything here reads one grid, the board as it stands: the newer of the two an observation
+holds, ``obs[-1]`` -- exactly what a student's agent is handed -- and the bots have no back
+channel to the board, which is what keeps "beat the greedy bot" a fair benchmark. The shipped
+bots read no more than that grid, so what it does not show, a bot remembers: its heading and its
+tail come from ``BodyTrail``.
+
+Everything here thinks in directions on the board, because a search does. A seat answers relative
+to its heading (``control.actions``), so the last thing a bot does is ``relative_action``.
 """
 
 import itertools
@@ -12,6 +16,7 @@ from collections import deque
 import numpy as np
 
 from ...core.constants import DX, DY, N_DIRECTIONS
+from ..actions import FORWARD, from_direction
 from ..observation import (
     OBS_FOOD,
     OBS_OPP_HEAD,
@@ -28,6 +33,11 @@ _DX = tuple(int(v) for v in DX)
 
 def head_position(grid: np.ndarray) -> tuple[int, int]:
     """Where the viewer's head is. Raises if the viewer is not on the board."""
+    if grid.ndim != 2:
+        raise ValueError(
+            f"expected one grid, (height, width), and got an array of shape {grid.shape}: an "
+            "observation holds the last two grids, and the board as it stands is obs[-1]"
+        )
     ys, xs = np.nonzero(grid == OBS_SELF_HEAD)
     if ys.size == 0:
         raise ValueError(
@@ -186,8 +196,8 @@ def _own_body_around(grid: np.ndarray, head: tuple[int, int]) -> tuple[int, ...]
 class BodyTrail:
     """A snake's own body, head first, remembered from where its head has been.
 
-    The observation marks heads but not tails, so a single frame cannot say which end of a body
-    moves next. The trail can: a round starts with a straight snake behind the head
+    A grid marks heads but not tails, so it cannot say which end of a body moves next, and the
+    grid of the tick before does not give the order of a body either. The trail can: a round starts with a straight snake behind the head
     (``core.state``), so a fresh trail -- after construction or ``reset()`` -- is that straight
     line, and every later update adds the new head and drops what the length no longer covers.
     Only the viewer's own observations are used: any agent can keep the same trail.
@@ -202,7 +212,7 @@ class BodyTrail:
 
     It is a check, not a proof: a trail can fit the grid and still be wrong, when the body's cells
     admit a second path from the head (a snake coiled into a block, after a gap of the right
-    length). A seat that drops decisions accepts that, as it accepts coasting on ``ACTION_NONE``;
+    length). A seat that drops decisions accepts that, as it accepts going forward meanwhile;
     a ``deadline=None`` seat never sees a gap.
 
     ``update`` returns the trail when it accounts for the whole body, otherwise ``None`` -- after
@@ -291,6 +301,23 @@ def doomed_direction(back: tuple[int, ...]) -> int:
     return turnable_directions(back)[0]
 
 
+def relative_action(direction: int, back: tuple[int, ...]) -> int:
+    """The action that takes the snake in ``direction``: forward, or the turn that leads there.
+
+    The heading is the way opposite the neck, so ``back``, a ``BodyTrail``'s, gives it away
+    whenever it is a single direction -- which it is at every tick of a round without a gap.
+
+    Otherwise the heading is lost and there is nothing to turn from: a trail just rebuilt beside
+    several of the snake's own cells, or a lone head. The bot then goes forward, as any seat
+    with nothing to say does. So does a ``direction`` back into the neck, which is no action; no
+    bot here chooses it while it knows where its neck is.
+    """
+    if len(back) != 1:
+        return FORWARD
+    action = from_direction(direction, (back[0] + 2) % N_DIRECTIONS)
+    return FORWARD if action is None else action
+
+
 __all__ = [
     "BodyTrail",
     "area_after_move",
@@ -304,6 +331,7 @@ __all__ = [
     "own_length",
     "passable_mask",
     "reachable_area",
+    "relative_action",
     "safe_directions",
     "turnable_directions",
 ]

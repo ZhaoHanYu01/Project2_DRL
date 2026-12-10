@@ -31,7 +31,7 @@ class Board:
     meeting the same cell kill each other. Dead snakes stay on the board as obstacles.
 
     A snake scores ``food_reward`` per meal and ``death_reward`` when it dies -- the game's
-    own scoring, ``+1``/``-10`` unless a game says otherwise (``solo-4x4`` pays nothing for dying).
+    own scoring, ``+1``/``0`` unless a game says otherwise: by default the score is the food eaten.
     ``scores`` and ``food_eaten`` are the round's running totals per seat, and the only ones:
     everything above the board reads them rather than summing the step's outputs itself.
     """

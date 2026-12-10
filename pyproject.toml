@@ -38,3 +38,8 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
+
+[tool.ruff.lint.isort]
+# A project's `scripts/` (`from scripts.agent import Agent`) sorts with the third-party imports,
+# whatever this repository's own `scripts/` holds.
+known-third-party = ["scripts"]

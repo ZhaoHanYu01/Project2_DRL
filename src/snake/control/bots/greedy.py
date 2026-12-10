@@ -10,6 +10,7 @@ from ._nav import (
     food_mask,
     head_position,
     passable_mask,
+    relative_action,
     safe_directions,
 )
 
@@ -19,7 +20,7 @@ class GreedyBot:
 
     Breadth-first, so it routes around bodies; with no food reachable it takes any safe move. It
     has no notion of space and follows food into pockets it cannot leave: it eats fast and dies
-    young. Its ``BodyTrail`` is there only for its heading, which a frame does not show.
+    young. Its ``BodyTrail`` is there only for its heading, which a grid does not show.
     """
 
     name = "greedy"
@@ -30,6 +31,11 @@ class GreedyBot:
         self.reset()
 
     def decide(self, obs: np.ndarray) -> int:
+        return relative_action(self._direction(obs[-1]), self.trail.back)
+
+    def _direction(self, obs: np.ndarray) -> int:
+        """The direction on the board to move in, from ``obs``, the board as it stands (one grid);
+        ``decide`` answers with the turn that leads there."""
         mask = passable_mask(obs)
         head = head_position(obs)
         self.trail.update(obs, head)

@@ -8,11 +8,12 @@ same ``--seed`` opens on the same board either way, and so does ``SnakeEnv(seed=
     uv run python scripts/play.py --seed 3 --tps 8
     uv run python scripts/play.py --seed 3 --watch greedy
 
-A bot of your own plays by file, ``FILE.py[:NAME]``: the file's ``make_agent``, or its ``NAME``,
-built from the seat's ``SeatInfo`` -- the hand-in contract, so a hand-in is a bot as it stands:
+An agent or a bot of your own plays by file, ``FILE.py[:NAME]``: the agent the file's
+``load_agent()`` returns -- the hand-in contract, so a hand-in plays as it stands -- or whatever
+its ``NAME`` builds, an agent or a bot, called with the seat's ``SeatInfo`` or with nothing:
 
     uv run python scripts/play.py --watch project_02/handin.py
-    uv run python scripts/play.py --opponents project_02/handin.py:MyAgent,greedy
+    uv run python scripts/play.py --opponents my_bots.py:MyBot,greedy
 
 ``--remote`` seats an agent from another process, over a Unix socket. It is a developer feature
 (see DEVELOPING.md): the student repository does not ship ``snake.remote``, so it is imported only
@@ -25,6 +26,7 @@ when ``--remote`` is given. Start the agent first:
 refers to. Explicit flags override it, as keyword arguments override it in ``gym.make``:
 
     uv run python scripts/play.py --config solo-4x4 --tps 4
+    uv run python scripts/play.py --config tournament-14x14
 """
 
 import argparse
@@ -48,7 +50,7 @@ from snake.env import ENV_REGISTRY
 from snake.runner import RealtimeRunner
 
 # What the game looks like when neither --config nor a flag says otherwise: the documented
-# 20x20, four-seat game against the three shipped bots, with no tick budget.
+# 20x20, four-seat game against three of the shipped bots, with no tick budget.
 DEFAULTS = {
     "opponents": "greedy,survival,random",
     "width": 20,
@@ -131,7 +133,7 @@ def main() -> None:
         "--opponents",
         default=None,
         help="comma-separated bots for the other seats: "
-        f"{', '.join(BOT_NAMES)}, or a file of your own as FILE.py[:NAME] "
+        f"{', '.join(BOT_NAMES)}, or a file of your own as FILE.py[:NAME], as for --watch "
         f"(default: {DEFAULTS['opponents']})",
     )
     parser.add_argument("--width", type=int, default=None, help="default 20")
@@ -172,9 +174,8 @@ def main() -> None:
         "--remote-deadline",
         default=None,
         metavar="SECONDS",
-        help="with --remote: how long a tick waits for a remote answer before coasting on NONE. "
-        "Default is "
-        "half a tick period; 'none' blocks, which keeps the round reproducible but lets a slow "
+        help="with --remote: how long a tick waits for a remote answer before the snake goes "
+        "forward. Default is half a tick period; 'none' blocks, which keeps the round reproducible but lets a slow "
         "agent stall the window.",
     )
     parser.add_argument(
@@ -196,7 +197,8 @@ def main() -> None:
         metavar="BOT",
         help="watch instead of play: seat 0 is this bot (default greedy), and the round runs "
         f"until no snake is left. One of: {', '.join(BOT_NAMES)}, or a file of your own as "
-        "FILE.py[:NAME], whose NAME (default make_agent) is called with the seat's SeatInfo.",
+        "FILE.py[:NAME]: the agent its load_agent() returns, or the agent or bot its NAME "
+        "builds (called with the seat's SeatInfo, or with nothing).",
     )
     args = parser.parse_args()
 
@@ -299,7 +301,7 @@ def main() -> None:
                 f"{game_name}seed {args.seed}  ·  you are the green snake  ·  "
                 f"opponents: {', '.join(opponents) or 'none'}"
             )
-            print("arrows or WASD to steer  ·  r = restart  ·  q = quit")
+            print("left/right arrow (or A/D) turns the snake  ·  r = restart  ·  q = quit")
             print("re-watch this opening bot-only: add --watch to this command")
         else:
             lineup = [args.watch] + opponents + [f"remote {path}" for path in args.remote]
@@ -343,7 +345,7 @@ def main() -> None:
     missed = [(c.index, c.total_misses) for c in controls if hasattr(c, "total_misses")]
     if missed and any(n for _, n in missed):
         detail = ", ".join(f"seat {p}: {n}" for p, n in missed)
-        print(f"worker seats missed a deadline and coasted — {detail}")
+        print(f"worker seats missed a deadline and went forward — {detail}")
     elif missed:
         print("every worker seat answered in time, in every round")
 

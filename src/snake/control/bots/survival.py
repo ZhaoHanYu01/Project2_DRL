@@ -16,6 +16,7 @@ from ._nav import (
     keeps_tail,
     own_length,
     passable_mask,
+    relative_action,
     safe_directions,
 )
 
@@ -36,6 +37,11 @@ class SurvivalBot:
         self.reset()
 
     def decide(self, obs: np.ndarray) -> int:
+        return relative_action(self._direction(obs[-1]), self.trail.back)
+
+    def _direction(self, obs: np.ndarray) -> int:
+        """The direction on the board to move in, from ``obs``, the board as it stands (one grid);
+        ``decide`` answers with the turn that leads there."""
         mask = passable_mask(obs)
         head = head_position(obs)
         body = self.trail.update(obs, head)

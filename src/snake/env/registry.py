@@ -29,8 +29,29 @@ ENV_REGISTRY = MappingProxyType(
                 "max_food": 1,
                 "initial_food": 1,
                 "max_ticks": 100,
-                # Alone, the game's score is the food eaten: dying ends the episode and scores
-                # nothing itself. The env pays this score, and the tournament ranks by it.
+                # The game's score is the food eaten: dying ends the episode and scores nothing
+                # itself. That is the default, written out: the env pays this score, and the
+                # competition ranks by it.
+                "death_reward": 0.0,
+            }
+        ),
+        # Project 02's game: four snakes on 14x14 for 1000 ticks, the agent and three shipped
+        # bots.
+        "tournament-14x14": MappingProxyType(
+            {
+                "opponents": ("survival", "greedy", "advanced"),
+                "width": 14,
+                "height": 14,
+                # A straight snake of two: the first grid of a round shows which way it heads.
+                "initial_length": 2,
+                # Four food at the start; while fewer than four lie on the board, one more
+                # appears per tick with probability 0.05. Written out, so that the food stays
+                # the same with fewer opponents (left out, the cap is one food per seat).
+                "food_spawn_prob": 0.05,
+                "max_food": 4,
+                "initial_food": 4,
+                "max_ticks": 1000,
+                # As on solo-4x4, the score is the food eaten.
                 "death_reward": 0.0,
             }
         ),

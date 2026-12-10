@@ -35,7 +35,7 @@ async with a deadline in human play and synchronous in the env.
 
 ``deadline`` is the whole trade. ``None`` blocks at the harvest, so the round is bit-identical to
 the same bots behind ``BotControl``\\ s -- reproducibility, at the price of a slow bot stalling the
-clock. A float takes whatever is ready and otherwise coasts on ``ACTION_NONE``: a smooth window,
+clock. A float takes whatever is ready and otherwise goes forward: a smooth window,
 and a round nobody can reproduce. You cannot have both, so the choice is made where the mode is
 known and ``Game`` never learns of it.
 """
@@ -44,7 +44,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 
 import numpy as np
 
-from ..core.constants import ACTION_NONE
+from .actions import FORWARD
 from .control import PlayerControl, bot_error
 
 
@@ -57,7 +57,7 @@ class AsyncBotControl(PlayerControl):
     every other seat. One worker also means one job at a time, which is what keeps ``bot.rng``
     from ever being touched concurrently -- see ``_drain``.
 
-    A missed deadline coasts on ``ACTION_NONE``, counts, and **cancels** the outstanding job. The
+    A missed deadline goes forward, counts, and **cancels** the outstanding job. The
     late answer is never reused: it was computed from a board two ticks old, which is worse than
     carrying straight on, and reusing it would make the seat's behaviour depend on its own
     history. The cancel is what bounds the damage -- without it a bot slower than the period
@@ -110,7 +110,7 @@ class AsyncBotControl(PlayerControl):
             future.cancel()  # drops it if it has not started; this is what bounds the backlog
             self.misses += 1
             self.total_misses += 1
-            return ACTION_NONE
+            return FORWARD
         try:
             return future.result()
         except Exception as exc:

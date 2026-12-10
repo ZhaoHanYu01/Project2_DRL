@@ -34,8 +34,10 @@ DY = np.array([-1, 0, 1, 0], dtype=np.int64)
 DX = np.array([0, 1, 0, -1], dtype=np.int64)
 
 # --- rewards --------------------------------------------------------------------------
+# The game's score is the food eaten: dying ends a snake's round and scores nothing itself.
+# A penalty for dying is a game's own choice (``death_reward``), or a wrapper's.
 FOOD_REWARD = 1.0
-DEATH_REWARD = -10.0
+DEATH_REWARD = 0.0
 
 DIRECTION_NAMES = ("UP", "RIGHT", "DOWN", "LEFT")
 ACTION_NAMES = ("UP", "RIGHT", "DOWN", "LEFT", "NONE")

@@ -10,7 +10,8 @@ This is the only file in the project allowed to import pygame.
 
 import numpy as np
 
-from ..core.constants import BODY_BASE, DOWN, EMPTY, FOOD, LEFT, OBSTACLE, RIGHT, UP
+from ..control.actions import TURN_LEFT, TURN_RIGHT
+from ..core.constants import BODY_BASE, DOWN, EMPTY, FOOD, OBSTACLE, RIGHT, UP
 from .protocols import Intent
 
 try:
@@ -22,17 +23,14 @@ except ModuleNotFoundError as exc:  # pragma: no cover - exercised by hand, not 
     ) from exc
 
 
-# Directions are already the action codes 0..3 (see core/constants.py), so a key maps
-# straight to an action with nothing in between.
-KEY_DIRECTIONS = {
-    pygame.K_UP: UP,
-    pygame.K_w: UP,
-    pygame.K_RIGHT: RIGHT,
-    pygame.K_d: RIGHT,
-    pygame.K_DOWN: DOWN,
-    pygame.K_s: DOWN,
-    pygame.K_LEFT: LEFT,
-    pygame.K_a: LEFT,
+# A key is a turn, relative to the way the snake is heading -- the two actions an agent has
+# beside going forward, which is what pressing nothing does. A person at the window so plays
+# with exactly the env's actions; there is no key for a direction on the screen.
+KEY_ACTIONS = {
+    pygame.K_LEFT: TURN_LEFT,
+    pygame.K_a: TURN_LEFT,
+    pygame.K_RIGHT: TURN_RIGHT,
+    pygame.K_d: TURN_RIGHT,
 }
 KEY_QUIT = (pygame.K_q, pygame.K_ESCAPE)
 KEY_RESTART = (pygame.K_r,)
@@ -66,7 +64,7 @@ class PygameWindow:
 
     ``steer=False`` makes it a window that only watches: it claims no seat, so the runner's
     roster check accepts a bot in ``seat``, and ``poll`` still answers quit and restart but
-    lets direction keys fall through -- a bot would ignore them anyway, and a relay in another
+    lets turn keys fall through -- a bot would ignore them anyway, and a relay in another
     seat must not receive keys meant for nobody.
     """
 
@@ -110,13 +108,15 @@ class PygameWindow:
     def poll(self) -> Intent:
         """Drain the event queue: steering goes into the seat, quit/restart go to the runner.
 
-        A direction key is latched the moment it is seen. The relay keeps one action and a later
+        A turn key is latched the moment it is seen. The relay keeps one action and a later
         write replaces it, so only the *last* key before a tick counts: pressing two keys between
         ticks is the player changing their mind, not queuing two moves -- and a queue would make
         the snake keep turning after the player stopped pressing.
 
-        A key back into your own neck is passed straight through, and it is fatal: that is the
-        engine's rule for every seat. Filtering it here would hide a documented rule behind the UI.
+        Left and right are turns from the snake's own heading, not directions on the screen:
+        with the snake heading down the screen, the left key takes it to the screen's right.
+        That is the env's action space at the keyboard. Any other key does nothing, and a tick
+        without a key goes forward.
         """
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -126,8 +126,8 @@ class PygameWindow:
                     self._quit = True
                 elif event.key in KEY_RESTART:
                     self._restart = True
-                elif self.steer and event.key in KEY_DIRECTIONS:
-                    self.game.controls[self.seat].set_action(KEY_DIRECTIONS[event.key])
+                elif self.steer and event.key in KEY_ACTIONS:
+                    self.game.controls[self.seat].set_action(KEY_ACTIONS[event.key])
 
         intent = Intent(quit=self._quit, restart=self._restart)
         self._restart = False
@@ -297,4 +297,4 @@ class PygameWindow:
             y += surface.get_height() + gap
 
 
-__all__ = ["KEY_DIRECTIONS", "PygameWindow"]
+__all__ = ["KEY_ACTIONS", "PygameWindow"]

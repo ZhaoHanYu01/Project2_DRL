@@ -13,13 +13,14 @@ Everything a student can configure is a constructor argument, and every source o
 round hangs off one seed. See ``reset`` for what that promises.
 
 The reward is the game's own score for the agent's seat, as the core computes it: ``food_reward``
-per meal, ``death_reward`` on dying (``+1``/``-10`` unless a game says otherwise). ``info["score"]``
+per meal, ``death_reward`` on dying (``+1``/``0`` unless a game says otherwise). ``info["score"]``
 is its running total for the episode, and ``info["events"]`` names what happened, so a wrapper can
 shape the reward without the score ever depending on it. ``info["opponent_scores"]`` is every
 other seat's running total, sorted highest first, for a wrapper that pays for the agent's rank.
 """
 
 import os
+import warnings
 from typing import ClassVar
 
 import gymnasium
@@ -29,16 +30,22 @@ from gymnasium import spaces
 from ..control import (
     BOT_NAMES,
     BOT_REGISTRY,
+    N_FRAMES,
     N_OBS_CODES,
+    N_SEAT_ACTIONS,
     AsyncBotControl,
     BotControl,
     ExternalControl,
     Game,
     SeatInfo,
+    as_bot,
+    build_bot,
     make_bot,
 )
+from ..control.actions import expected
+from ..control.bots import takes_seat_info
 from ..core import Board
-from ..core.constants import DEATH_REWARD, DIRECTION_NAMES, FOOD_REWARD, N_DIRECTIONS
+from ..core.constants import DEATH_REWARD, FOOD_REWARD
 from .events import ATE, DIED
 
 MAX_PLAYERS = 4  # the documented game: up to 3 opponents per round
@@ -47,16 +54,32 @@ MAX_PLAYERS = 4  # the documented game: up to 3 opponents per round
 class SnakeEnv(gymnasium.Env):
     """One seat of a multiplayer Snake round, played through Gymnasium.
 
+    The actions are the three every seat has, relative to the way the snake is heading: ``0``
+    forward, ``1`` a turn to the left, ``2`` a turn to the right.
+
+    An observation is the last two grids, ``(2, height, width)``: ``obs[1]`` is the board as it
+    stands and ``obs[0]`` the board one tick earlier, so the step the head took between them is
+    the heading. After ``reset`` both are the opening.
+
     ``opponents`` fills the other seats and takes four kinds of thing:
 
-    * a shipped bot's name (one of ``BOT_NAMES``: ``"random"``, ``"greedy"``, ``"survival"``),
-      seeded from this env's own seed tree, so a round is reproducible;
-    * a callable taking that seat's ``SeatInfo`` -- a class, or ``partial(RemoteBot, path)`` -- which
-      is the shape the agent server has always used. The env builds it from the seed tree and
-      rebuilds it on a seeded reset, so it is reproducible in a way a built object cannot be;
-    * any object with ``decide(obs) -> int`` -- a student's trained policy handed in ready-made,
-      which is the seam ``Bot`` being separate from ``BotControl`` exists to provide. Its randomness
-      is its own business: the env cannot seed what it did not build;
+    * a shipped bot's name (one of ``BOT_NAMES``: ``"random"``, ``"greedy"``, ``"survival"``,
+      ``"advanced"``), seeded from this env's own seed tree, so a round is reproducible;
+    * a factory: a callable that takes that seat's ``SeatInfo`` or nothing and returns a bot or an
+      agent -- a bot's class, ``partial(RemoteBot, path)``, or a hand-in's ``load_agent``. One that
+      takes the ``SeatInfo`` is built from the seed tree and rebuilt on a seeded reset, so it is
+      reproducible in a way a built object cannot be. One that takes nothing is called once per
+      seat and what it built is kept: no seed reaches it, and ``load_agent`` loading its weights
+      again at every seeded reset would be the price of an evaluation that seeds each episode;
+    * a built object: a bot, anything with ``decide(obs) -> int``, or a trained agent, anything
+      with ``forward(obs, deterministic)``, which is asked with ``deterministic=True``. Its
+      randomness is its own business: the env cannot seed what it did not build. The same
+      object for two seats is asked for both snakes in every tick. That suits an object that
+      keeps nothing between ticks; an agent that remembers its own snake (its tail, say)
+      mixes the two up and plays them badly, without an error, so the env warns. The same holds
+      where the agent that plays this env from outside is also one of its opponents (self-play
+      on one network), which the env cannot see. A factory gives every seat an object of its
+      own;
     * a path to a Unix socket where an agent process is listening (anything containing a ``/``,
       or any ``os.PathLike``), played through ``AsyncBotControl`` with **no deadline** -- a float
       deadline drops decisions, and a reproducible env cannot afford that. Such a seat is seeded
@@ -97,6 +120,29 @@ class SnakeEnv(gymnasium.Env):
             )
         if not 0 <= agent_seat < n_players:
             raise ValueError(f"agent_seat {agent_seat} is out of range for {n_players} players")
+        shared: dict[int, list[int]] = {}
+        for index, spec in enumerate(self._specs):
+            # A name, a path and a factory each give every seat a bot of its own.
+            if not (isinstance(spec, str | os.PathLike) or _is_factory(spec)):
+                shared.setdefault(id(spec), []).append(index)
+        for indices in shared.values():
+            if len(indices) > 1:
+                *first, last = map(str, indices)
+                warnings.warn(
+                    f"opponents {', '.join(first)} and {last} are the same object, "
+                    f"{self._specs[indices[0]]!r}: it is asked for each of these snakes in every "
+                    "tick. That is fine for an object that keeps nothing between ticks. One that "
+                    "remembers its own snake (its tail, say) mixes them up and plays "
+                    "them badly, without an error. For an object per seat, pass what builds it "
+                    "instead (a class, or load_agent)",
+                    stacklevel=2,
+                )
+        if initial_length < 2:
+            raise ValueError(
+                f"initial_length must be at least 2, got {initial_length!r}: a snake of length 1 "
+                "is a lone head, and a round's first observation does not show which way it is "
+                "heading -- yet every action (forward, left, right) is relative to that heading"
+            )
         if max_ticks is not None and max_ticks < 1:
             raise ValueError(
                 f"max_ticks must be at least 1 or None, got {max_ticks!r}; an episode that "
@@ -126,16 +172,15 @@ class SnakeEnv(gymnasium.Env):
             "death_reward": death_reward,
         }
 
+        # The last two grids, the older first: Game.observe(seat) as it is.
         self.observation_space = spaces.Box(
-            low=0, high=N_OBS_CODES - 1, shape=(height, width), dtype=np.int8
+            low=0, high=N_OBS_CODES - 1, shape=(N_FRAMES, height, width), dtype=np.int8
         )
-        # The four directions, and not the engine's fifth action. ACTION_NONE means "keep the
-        # current heading", and the heading is in no observation (at length 1 the grid holds no
-        # trace of it at all) -- so it is the one action whose effect the agent cannot read off
-        # what it sees. It is also never needed: it always
-        # does what one of the four directions does. The engine keeps it for seats that may have
-        # nothing to say by the tick (an unfed relay, a missed deadline, a human's idle hands).
-        self.action_space = spaces.Discrete(N_DIRECTIONS)
+        # Forward, left, right: relative to the snake's heading, as for every seat. The heading
+        # is the step the head took from the older grid to the newer. A round's first
+        # observation holds its opening twice, and there the heading is away from the neck, the
+        # one cell of the snake's own beside its head (hence no length 1).
+        self.action_space = spaces.Discrete(N_SEAT_ACTIONS)
 
         self._window = None
         self._done = True  # nothing may be stepped before the first reset
@@ -183,7 +228,8 @@ class SnakeEnv(gymnasium.Env):
 
         A *class* answers ``hasattr(spec, "decide")`` just as its instances do, so factories have
         to be settled before built bots or ``MyBot`` would be filed as a bot that is really a
-        class object.
+        class object. What a factory returns, and what is handed in built, is a bot or an agent;
+        ``as_bot`` puts the agent behind ``decide``.
         """
         seat = info.seat
         if _is_socket_path(spec):
@@ -195,13 +241,14 @@ class SnakeEnv(gymnasium.Env):
             return AsyncBotControl(seat, bot, deadline=None)
         if isinstance(spec, str):
             return BotControl(seat, make_bot(spec, info))
-        if isinstance(spec, type) or (callable(spec) and not hasattr(spec, "decide")):
-            return BotControl(seat, spec(info))  # a factory: Callable[[SeatInfo], Bot]
-        if hasattr(spec, "decide"):
-            return BotControl(seat, spec)
+        if _is_factory(spec):
+            return BotControl(seat, build_bot(spec, info))
+        if hasattr(spec, "decide") or hasattr(spec, "forward"):
+            return BotControl(seat, as_bot(spec))
         raise TypeError(
             f"opponent {spec!r} is none of: a bot name ({', '.join(BOT_NAMES)}), a callable taking "
-            "a SeatInfo, an object with decide(obs) -> int, or a path to an agent's socket"
+            "a SeatInfo or nothing, an object with decide(obs) -> int, an agent with "
+            "forward(obs, deterministic), or a path to an agent's socket"
         )
 
     # --- seeding ------------------------------------------------------------------------------
@@ -232,10 +279,12 @@ class SnakeEnv(gymnasium.Env):
     def _reseed_bots(self) -> None:
         """Rebuild every bot this env built itself, on the new tree's streams.
 
-        Only the seats the env constructed -- a name or a factory. A policy handed in already built
-        was never seeded here, and an agent in another process was seeded at its handshake and
-        cannot be reached now; both still get their ``reset()`` from ``Game.reset`` a moment later,
-        which for a shipped bot is what replays its stream when no new seed is given.
+        Only the seats the env constructed from a seed -- a name, or a factory that takes the
+        seat's ``SeatInfo``. A factory that takes nothing (``load_agent``) was handed no seed, so
+        a second call would only load the same agent again. A policy handed in already built was
+        never seeded here, and an agent in another process was seeded at its handshake and cannot
+        be reached now. All of them still get their ``reset()`` from ``Game.reset`` a moment
+        later, which for a shipped bot is what replays its stream when no new seed is given.
         """
         board = self.game.board
         for seat, control in enumerate(self.game.controls):
@@ -243,11 +292,11 @@ class SnakeEnv(gymnasium.Env):
             info = self._seat_info(board, seat)
             if isinstance(spec, str) and spec in BOT_REGISTRY:
                 control.bot = _replace(control.bot, make_bot(spec, info))
-            elif isinstance(spec, type) or (callable(spec) and not hasattr(spec, "decide")):
+            elif _is_factory(spec) and takes_seat_info(spec):
                 # A factory may hand back something holding a socket -- partial(RemoteBot, path)
                 # is the obvious one -- and the bot it replaces has to be released, or the agent
                 # at the other end waits for a question that will never come.
-                control.bot = _replace(control.bot, spec(info))
+                control.bot = _replace(control.bot, build_bot(spec, info))
 
     def _spec_for(self, seat: int):
         if seat == self.agent_seat:
@@ -324,16 +373,15 @@ class SnakeEnv(gymnasium.Env):
             _close_all(game.controls)
 
     def _validated(self, action) -> int:
-        """Refuse what ``action_space`` does not hold -- including 4, which the relay would take."""
+        """Refuse what ``action_space`` does not hold, in the env's words: the relay would refuse
+        it too, but it knows a control, not the seat a caller was given."""
         try:
             value = int(action)
         except (TypeError, ValueError):
             value = None
-        if value is None or not 0 <= value < N_DIRECTIONS:
-            names = ", ".join(f"{i}={name}" for i, name in enumerate(DIRECTION_NAMES))
+        if value is None or not 0 <= value < N_SEAT_ACTIONS:
             raise ValueError(
-                f"seat {self.agent_seat} was given action {action!r}; the env's actions are "
-                f"{names}. There is no 'keep going' action here: name the heading you want"
+                f"seat {self.agent_seat} was given action {action!r}; {expected(value)}"
             )
         return value
 
@@ -366,11 +414,22 @@ class SnakeEnv(gymnasium.Env):
             return
         if self._window is None:
             self._window = _open_window(self.game, self.agent_seat, self._cell)
-        # Never poll(): the window latches direction keys straight into the seat it watches, and
+        # Never poll(): the window latches turn keys straight into the seat it watches, and
         # that seat is the agent's own relay here -- a stray keypress would overwrite the policy's
         # action. pump() keeps the event queue drained without reading anything from it.
         self._window.pump()
         self._window.draw(self.game)
+
+
+def _is_factory(spec) -> bool:
+    """A factory is a class, or a callable that is neither a bot nor an agent itself.
+
+    The second half is for the built objects that can also be called: an agent that is a
+    ``torch.nn.Module`` is one, and calling it with a ``SeatInfo`` would run its network on it.
+    """
+    if isinstance(spec, type):
+        return True
+    return callable(spec) and not hasattr(spec, "decide") and not hasattr(spec, "forward")
 
 
 def _is_socket_path(spec) -> bool:
@@ -390,7 +449,7 @@ def _open_window(game, seat: int, cell: int):
     from ..runner.pygame_ui import PygameWindow
 
     # steer=False: the agent's seat is the policy's, so the window claims no seat and lets
-    # direction keys fall through. The env never polls anyway; this makes a poll harmless too.
+    # turn keys fall through. The env never polls anyway; this makes a poll harmless too.
     return PygameWindow(game, seat=seat, cell=cell, steer=False)
 
 
