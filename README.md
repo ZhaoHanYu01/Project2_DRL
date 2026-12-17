@@ -93,7 +93,7 @@ src/snake/
   runner/    the real-time loop and the pygame window
   env/       the Gymnasium environment, its events and its registered configurations
 scripts/     play
-project_NN/  a project assignment sheet (NN-assignment.pdf), its notebook and helper scripts
+project_NN/  a project assignment sheet (NN-assignment.pdf), its notebooks and helper scripts
 ```
 
 ## The Gymnasium Environment

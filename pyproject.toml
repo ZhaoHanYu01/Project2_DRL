@@ -39,6 +39,15 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 
+[tool.ruff.format]
+# The DQN notebook's cells are kept line for line with the exercises' week 10, whose long lines
+# carry their comments beside the code. `ruff check` still reads it and its solution.
+exclude = ["project_02/02-dqn-notebook.ipynb", "project_02/02-dqn-solution.ipynb"]
+
+[tool.ruff.lint.per-file-ignores]
+# In the solution each finished class stands under the scaffold it fills in, by the same name.
+"project_02/02-dqn-solution.ipynb" = ["F811"]
+
 [tool.ruff.lint.isort]
 # A project's `scripts/` (`from scripts.agent import Agent`) sorts with the third-party imports,
 # whatever this repository's own `scripts/` holds.
