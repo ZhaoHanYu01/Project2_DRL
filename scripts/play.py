@@ -4,7 +4,7 @@ Seat 0 is a ``HumanControl``, the rest are ``BotControl``s; the real-time runner
 With ``--watch`` seat 0 is a bot too, and the window only watches -- the same seed tree, so the
 same ``--seed`` opens on the same board either way, and so does ``SnakeEnv(seed=...)``.
 
-    uv sync --extra fast
+    uv sync --extra fast --extra deep
     uv run python scripts/play.py --seed 3 --tps 8
     uv run python scripts/play.py --seed 3 --watch greedy
 

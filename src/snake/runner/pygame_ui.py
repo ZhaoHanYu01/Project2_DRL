@@ -19,7 +19,7 @@ try:
 except ModuleNotFoundError as exc:  # pragma: no cover - exercised by hand, not in CI
     raise ModuleNotFoundError(
         "the play window needs pygame, a dependency of this project that is missing from the "
-        "environment.\n  reinstall with:  uv sync --extra fast"
+        "environment.\n  reinstall with:  uv sync --extra fast --extra deep"
     ) from exc
 
 

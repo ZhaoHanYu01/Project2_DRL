@@ -9,20 +9,13 @@ A multiplayer Snake game with a [Gymnasium](https://gymnasium.farama.org/) inter
 The project is managed with [uv](https://docs.astral.sh/uv/). From the repository root:
 
 ```bash
-uv sync --extra fast
+uv sync --extra fast --extra deep
 uv run python -m ipykernel install --user --name drl-project --env OMP_NUM_THREADS 8
 ```
 
-`fast` installs Numba, a just-in-time compiler that makes the game faster. The second line
-registers this environment as a kernel, so that you can use it in a notebook, and limits the
-kernel to 8 threads (see below).
-
-Project 02 also needs PyTorch, the `deep` extra. Name every extra you want in the same command,
-since `uv sync` removes the ones it is not given:
-
-```bash
-uv sync --extra fast --extra deep
-```
+`fast` installs Numba, a just-in-time compiler that makes the game faster, and `deep` installs
+PyTorch, which Project 02 needs. The second line registers this environment as a kernel, so that
+you can use it in a notebook, and limits the kernel to 8 threads (see below).
 
 A JupyterHub session may use only a part of its machine's CPU cores, and how many is not
 guaranteed. PyTorch counts the machine's cores, starts a thread for each, and can then train ten
@@ -36,11 +29,10 @@ OMP_NUM_THREADS=8 uv run python train.py
 
 ## Local Installation
 
-On a machine of your own, add the `local` extra, which for example brings JupyterLab (and
-`--extra deep` for Project 02).
+On a machine of your own, add the `local` extra, which for example brings JupyterLab.
 
 ```bash
-uv sync --extra fast --extra local
+uv sync --extra fast --extra deep --extra local
 uv run jupyter lab
 ```
 
