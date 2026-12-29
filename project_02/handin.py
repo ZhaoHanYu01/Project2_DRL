@@ -28,8 +28,15 @@ from scripts.dqn import NaiveDeepQLearningAgent, ReplayBuffer
 from scripts.features import one_hot
 from scripts.agent import Agent
 
-def make_q_network(channels=16):
-    return make_cnn(shape=(14, 14), n_outputs=3, channels=(channels, channels), strides=(1, 1), in_channels=14,)
+def make_q_network():
+    return make_cnn(
+        shape=(14, 14),
+        n_outputs=3,
+        channels=(32, 32, 64),
+        strides=(1, 1, 1),
+        hidden=(128,),
+        in_channels=14,
+    )
 
 def features(observations):
     return one_hot(observations).flatten(-4, -3)  # works with and without a batch dimension
