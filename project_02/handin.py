@@ -45,16 +45,24 @@ def features(observations):
 class DQNAgent(NaiveDeepQLearningAgent):
     """DQN: deep Q-learning with a replay buffer and a target network."""
 
-    def __init__(self, make_q_network, features, n_actions, gamma, alpha,
-        seed=None, epsilon=1.0, device=None, buffer_size=10_000,
-        batch_size=128, tau=0.005, epsilon_end=0.05, epsilon_decay_steps=100_000,
+    def __init__(
+        self, make_q_network, features, n_actions, gamma, alpha,
+        seed=None, epsilon=1.0, device=None, buffer_size=100_000,
+        batch_size=128, tau=0.005, epsilon_end=0.05,
+        epsilon_decay_steps=100_000, learning_starts=5_000,
     ):
         if device is None:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         super().__init__(make_q_network, features, n_actions, gamma, alpha, seed, epsilon, device=device)
+        if not 1 <= batch_size <= learning_starts <= buffer_size:
+            raise ValueError(
+                "Expected 1 <= batch_size <= learning_starts <= buffer_size"
+            )
+
         self.buffer = ReplayBuffer(buffer_size)
         self.batch_size = batch_size
+        self.learning_starts = learning_starts
         self.target_network = copy.deepcopy(self.q_network)
         self.tau = tau
 
@@ -80,14 +88,26 @@ class DQNAgent(NaiveDeepQLearningAgent):
         progress = min(self.training_steps / self.epsilon_decay_steps, 1.0)
         self.epsilon = self.epsilon_end + (1 - progress) * (self.epsilon_start - self.epsilon_end)
         
-        if len(self.buffer) >= self.batch_size:
+        # Start learning only after collecting enough experience
+        if len(self.buffer) >= self.learning_starts:
             states, actions, rewards, next_states, terminations = self.buffer.sample(self.batch_size, self.rng, device=self.device)
             with torch.no_grad(): 
                 targets = rewards + (1 - terminations.float()) * self.gamma * self.target_network(self.features(next_states)).max(dim=1).values
             predictions = self.q_network(self.features(states)).gather(1, actions.unsqueeze(1)).squeeze(1)
-            loss = ((targets - predictions) ** 2).mean()
+            # Huber loss reduces the influence of large TD errors
+            loss = nn.functional.huber_loss(
+                predictions, targets, delta=1.0
+            )
+
             self.optimizer.zero_grad()
             loss.backward()
+
+            # Clip gradients to improve training stability
+            nn.utils.clip_grad_norm_(
+                self.q_network.parameters(),
+                max_norm=10.0,
+            )
+
             self.optimizer.step()
             with torch.no_grad():
                 for target_parameter, parameter in zip(self.target_network.parameters(), self.q_network.parameters()):

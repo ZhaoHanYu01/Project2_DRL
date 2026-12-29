@@ -60,7 +60,7 @@ def train_single_run(env, agent, steps, interval, episodes, seed, directory):
         evaluation = evaluate_agent(agent, n_episodes=episodes)
         history.append((step, len(episode_scores), training, evaluation))
         # Step zero is a reference, never a trained checkpoint. Prefer later ties.
-        if step >= agent.batch_size and evaluation >= best_score:
+        if step >= agent.learning_starts and evaluation >= best_score:
             save_weights(agent.q_network, directory / "best.pt")
             best_score = evaluation
             print(f"  Saved best.pt at {step:,} steps (score {evaluation:.2f})", flush=True)
@@ -116,6 +116,7 @@ def main():
     parser.add_argument("--episodes", type=int, default=20, help="Games per evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Training seed only")
     parser.add_argument("--channels", type=int, default=32, help="Filters in each convolution")
+    parser.add_argument("--learning-starts", type=int, default=5_000, help="Number of transitions collected before learning starts")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
     if min(args.steps, args.interval, args.episodes, args.channels) < 1:
@@ -124,8 +125,8 @@ def main():
         parser.error("seed must be between 0 and 2**32 - 1.")
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is unavailable. Try --device cpu.")
-    if args.steps < 128:
-        parser.error("Use at least 128 steps for the first gradient update.")
+    if args.steps < args.learning_starts:
+        parser.error("--steps must be at least --learning-starts.")
     directory = RESULTS_DIR / datetime.now().strftime(
         f"cnn{args.channels}_seed{args.seed}_%Y%m%d_%H%M%S_%f"
     )
@@ -140,6 +141,7 @@ def main():
             make_q_network=partial(make_q_network, channels=args.channels),
             features=features, n_actions=env.action_space.n,
             gamma=0.99, alpha=0.001, epsilon=1.0, epsilon_end=0.05,
+            buffer_size=100_000, learning_starts=args.learning_starts,
             epsilon_decay_steps=100_000, batch_size=128,
             seed=args.seed, device=args.device,
         )
