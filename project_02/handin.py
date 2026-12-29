@@ -103,10 +103,7 @@ class DQNAgent(NaiveDeepQLearningAgent):
             loss.backward()
 
             # Clip gradients to improve training stability
-            nn.utils.clip_grad_norm_(
-                self.q_network.parameters(),
-                max_norm=10.0,
-            )
+            nn.utils.clip_grad_norm_(self.q_network.parameters(),max_norm=10.0,)
 
             self.optimizer.step()
             with torch.no_grad():
