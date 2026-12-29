@@ -65,6 +65,7 @@ class DQNAgent(NaiveDeepQLearningAgent):
         self.learning_starts = learning_starts
         self.target_network = copy.deepcopy(self.q_network)
         self.tau = tau
+        self.max_grad_norm = 10.0
 
         # Linear epsilon decay
         if not 0 <= epsilon_end <= epsilon <= 1:
@@ -103,12 +104,21 @@ class DQNAgent(NaiveDeepQLearningAgent):
             loss.backward()
 
             # Clip gradients to improve training stability
-            nn.utils.clip_grad_norm_(self.q_network.parameters(),max_norm=10.0,)
+            grad_norm = nn.utils.clip_grad_norm_(self.q_network.parameters(), max_norm=self.max_grad_norm)
 
             self.optimizer.step()
             with torch.no_grad():
                 for target_parameter, parameter in zip(self.target_network.parameters(), self.q_network.parameters()):
                     target_parameter.lerp_(parameter, self.tau)  # θ⁻ ← (1 - τ) θ⁻ + τ θ
+                            
+                return torch.stack((
+                    loss.detach(),
+                    predictions.detach().mean(),
+                    grad_norm.detach(),
+                    (grad_norm > self.max_grad_norm).float(),
+                ))
+        else:
+            return None  # Not enough experience to update yet
 
 class GreedyAgent(Agent):
     """The trained policy only: no optimizer, target network or replay buffer."""

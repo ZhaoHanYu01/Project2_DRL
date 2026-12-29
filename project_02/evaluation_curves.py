@@ -1,14 +1,22 @@
+"""Train Snake DQN and plot mean final scores over training steps.
+
+Run from project_02 with
+    uv run --extra deep --extra fast python evaluation_curves.py
+"""
+
 import argparse
 import csv
+import json
 from contextlib import closing
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from time import perf_counter
 
 import gymnasium as gym
 import matplotlib.pyplot as plt
 import numpy as np
-import snake.env  # registers the Snake environments
+import snake.env  # noqa: F401 - registers the Snake environments
 import torch
 
 from handin import DQNAgent, features, make_q_network
@@ -48,59 +56,107 @@ def evaluate_agent(agent, n_episodes=20, seed=EVAL_SEED):
 
 
 def train_single_run(env, agent, steps, interval, episodes, seed, directory):
-    """Measure the untrained policy, then train continuously between evaluations."""
+    """Report interval means. Only completed training episodes contribute scores and lengths."""
     history = []
-    episode_scores = []
     best_score = -np.inf
+    episode_length = 0
+    csv_path = directory / "scores.csv"
 
-    def record(step):
+    def record(step, scores, lengths, totals, updates, speed):
         nonlocal best_score
-        # Only count training games that actually ended in this interval.
-        training = float(np.mean(episode_scores)) if episode_scores else np.nan
+        training = float(np.mean(scores)) if scores else None
+        mean_length = float(np.mean(lengths)) if lengths else None
+        # A blank entry means the interval had no optimizer updates.
+        loss = q = grad = clipped = None
+        if updates:
+            loss, q, grad, clipped = (totals / updates).tolist()
+
         evaluation = evaluate_agent(agent, n_episodes=episodes)
-        history.append((step, len(episode_scores), training, evaluation))
-        # Step zero is a reference, never a trained checkpoint. Prefer later ties.
-        if step >= agent.learning_starts and evaluation >= best_score:
+        history.append((step, len(scores), training if scores else np.nan, evaluation))
+
+        # csv.writer writes None as a blank cell. Keep a real score of zero.
+        with csv_path.open("a", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            if step == 0:
+                writer.writerow([
+                    "steps", "training_episodes", "training_score", "evaluation_score",
+                    "epsilon", "updates", "mean_loss", "mean_q", "mean_grad_norm",
+                    "clip_fraction", "mean_episode_length", "steps_per_second",
+                ])
+            writer.writerow([
+                step, len(scores), training, evaluation, agent.epsilon, updates,
+                loss, q, grad, clipped, mean_length, speed,
+            ])
+
+        if updates and evaluation >= best_score:
             save_weights(agent.q_network, directory / "best.pt")
             best_score = evaluation
             print(f"  Saved best.pt at {step:,} steps (score {evaluation:.2f})", flush=True)
-        train_text = f"{training:.2f}" if episode_scores else "  --"
-        print(
-            f"{step:>8,} steps"
-            f" | training: {train_text} ({len(episode_scores)} games)"
-            f" | evaluation: {evaluation:.2f}"
-            f" | epsilon: {agent.epsilon:.4f}",
-            flush=True,
-        )
-        episode_scores.clear()
 
-    record(0)
-    # One generator for the entire run: keep unfinished episodes across intervals.
+        train_text = f"{training:.2f}" if scores else "--"
+        message = (
+            f"{step:>8,} steps | training: {train_text} ({len(scores)} games)"
+            f" | evaluation: {evaluation:.2f} | epsilon: {agent.epsilon:.4f}"
+        )
+        if mean_length is not None:
+            message += f" | length: {mean_length:.1f}"
+        if speed is not None:
+            message += f" | {speed:.1f} steps/s"
+        if updates:
+            message += (
+                f" | updates: {updates} | loss: {loss:.5f} | Q: {q:.3f}"
+                f" | grad: {grad:.3f} | clipped: {clipped:.1%}"
+            )
+        elif step:
+            message += " | replay warm-up"
+        print(message, flush=True)
+        if step:
+            save_plot(history, directory)
+
+    def training_time():
+        # Include outstanding GPU work, synchronizing only at interval boundaries.
+        if agent.device.type == "cuda":
+            torch.cuda.synchronize(agent.device)
+        return perf_counter()
+
+    record(0, [], [], None, 0, None)
+    # Keep one generator and the current episode length across evaluation boundaries.
     rollouts = gymnasium_rollout_generator(env, agent, rollout_steps=1, seed=seed)
     with closing(rollouts):
-        for step in range(1, steps + 1):
-            rollout = next(rollouts)
-            agent.update(*rollout)
-            _, _, _, terminated, truncated, infos = rollout
-            if terminated[-1] or truncated[-1]:
-                episode_scores.append(infos[-1]["score"])
-            if step % interval == 0 or step == steps:
-                record(step)
+        for start in range(0, steps, interval):
+            end = min(start + interval, steps)
+            scores, lengths = [], []
+            totals = torch.zeros(4, device=agent.device)
+            updates = 0
+            started = training_time()
+
+            for _ in range(end - start):
+                rollout = next(rollouts)
+                stats = agent.update(*rollout)
+                if stats is not None:
+                    totals.add_(stats)
+                    updates += 1
+
+                _, actions, _, terminated, truncated, infos = rollout
+                episode_length += len(actions)
+                if terminated[-1] or truncated[-1]:
+                    scores.append(infos[-1]["score"])
+                    lengths.append(episode_length)
+                    episode_length = 0
+
+            elapsed = training_time() - started
+            speed = (end - start) / elapsed if elapsed > 0 else None
+            record(end, scores, lengths, totals, updates, speed)
 
     return history
 
-def save_results(history, directory):
-    """Save mean scores over training steps, not episode indices or evaluation steps."""
-    with (directory / "scores.csv").open("w", newline="") as file:
-        writer = csv.writer(file)
-        writer.writerow(["steps", "training_episodes", "training_score", "evaluation_score"])
-        for step, count, training, evaluation in history:
-            writer.writerow([step, count, training if count else "", evaluation])
 
+def save_plot(history, directory):
+    """Refresh the learning curves from the recorded scores."""
     steps, _, training, evaluation = np.asarray(history).T
     fig, ax = plt.subplots(figsize=(8, 4.5))
-    ax.plot(steps, training, "o-", label="Training (with exploration)")
-    ax.plot(steps, evaluation, "o--", label="Evaluation (greedy)")
+    ax.plot(steps, training, "o-", markersize=3, label="Training (with exploration)")
+    ax.plot(steps, evaluation, "o--", markersize=3, label="Evaluation (greedy)")
     ax.set(title="Snake DQN — tournament 14×14", xlabel="Training environment steps",
            ylabel="Mean final score per episode")
     ax.grid(alpha=0.25)
@@ -109,13 +165,14 @@ def save_results(history, directory):
     fig.savefig(directory / "learning_curves.png", dpi=200)
     plt.close(fig)
 
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=1_000_000)
     parser.add_argument("--interval", type=int, default=2_000, help="Steps between evaluations")
     parser.add_argument("--episodes", type=int, default=20, help="Games per evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Training seed only")
-    parser.add_argument("--channels", type=int, default=32, help="Filters in each convolution")
+    parser.add_argument("--channels", type=int, default=32, help="Base CNN width")
     parser.add_argument("--learning-starts", type=int, default=5_000, help="Number of transitions collected before learning starts")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
@@ -125,6 +182,8 @@ def main():
         parser.error("seed must be between 0 and 2**32 - 1.")
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is unavailable. Try --device cpu.")
+    if not 128 <= args.learning_starts <= 100_000:
+        parser.error("--learning-starts must be between 128 and 100000.")
     if args.steps < args.learning_starts:
         parser.error("--steps must be at least --learning-starts.")
     directory = RESULTS_DIR / datetime.now().strftime(
@@ -136,7 +195,6 @@ def main():
     torch.manual_seed(args.seed)
     torch.set_num_threads(1)  # small CNN, one board per action
     with closing(gym.make(ENV_ID)) as env:
-        # Same starting parameters as the 128-step smoke test.
         agent = DQNAgent(
             make_q_network=partial(make_q_network, channels=args.channels),
             features=features, n_actions=env.action_space.n,
@@ -145,6 +203,24 @@ def main():
             epsilon_decay_steps=100_000, batch_size=128,
             seed=args.seed, device=args.device,
         )
+        config = {
+            **vars(args),
+            "env_id": ENV_ID,
+            "eval_seed": EVAL_SEED,
+            "gamma": agent.gamma,
+            "alpha": agent.optimizer.param_groups[0]["lr"],
+            "optimizer": type(agent.optimizer).__name__,
+            "batch_size": agent.batch_size,
+            "buffer_size": agent.buffer.capacity,
+            "tau": agent.tau,
+            "max_grad_norm": agent.max_grad_norm,
+            "epsilon_start": agent.epsilon_start,
+            "epsilon_end": agent.epsilon_end,
+            "epsilon_decay_steps": agent.epsilon_decay_steps,
+            "network": str(agent.q_network),
+        }
+        with (directory / "config.json").open("w", encoding="utf-8") as file:
+            json.dump(config, file, indent=2)
         print(f"Device: {agent.device} | {args.episodes} greedy games per evaluation")
         history = train_single_run(
             env, agent, args.steps, args.interval, args.episodes, args.seed, directory
@@ -152,7 +228,6 @@ def main():
 
     # Keep every run separate; never replace the competition weights beside handin.py.
     save_weights(agent.q_network, directory / "final.pt")
-    save_results(history, directory)
     before, after = history[0][-1], history[-1][-1]
     print(f"Mean evaluation score: {before:.2f} -> {after:.2f} (change {after - before:+.2f})")
     print(f"Saved results to {directory}")
