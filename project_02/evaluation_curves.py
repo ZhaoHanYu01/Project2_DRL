@@ -65,8 +65,13 @@ def train_single_run(env, agent, steps, interval, episodes, seed, directory):
             best_score = evaluation
             print(f"  Saved best.pt at {step:,} steps (score {evaluation:.2f})", flush=True)
         train_text = f"{training:.2f}" if episode_scores else "  --"
-        print(f"{step:>8,} steps | training: {train_text} ({len(episode_scores)} games)"
-              f" | evaluation: {evaluation:.2f}", flush=True)
+        print(
+            f"{step:>8,} steps"
+            f" | training: {train_text} ({len(episode_scores)} games)"
+            f" | evaluation: {evaluation:.2f}"
+            f" | epsilon: {agent.epsilon:.4f}",
+            flush=True,
+        )
         episode_scores.clear()
 
     record(0)
@@ -110,7 +115,7 @@ def main():
     parser.add_argument("--interval", type=int, default=2_000, help="Steps between evaluations")
     parser.add_argument("--episodes", type=int, default=20, help="Games per evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Training seed only")
-    parser.add_argument("--channels", type=int, default=16, help="Filters in each convolution")
+    parser.add_argument("--channels", type=int, default=32, help="Filters in each convolution")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
     if min(args.steps, args.interval, args.episodes, args.channels) < 1:
@@ -134,7 +139,8 @@ def main():
         agent = DQNAgent(
             make_q_network=partial(make_q_network, channels=args.channels),
             features=features, n_actions=env.action_space.n,
-            gamma=0.99, alpha=0.001, epsilon=0.1, batch_size=128,
+            gamma=0.99, alpha=0.001, epsilon=1.0, epsilon_end=0.05,
+            epsilon_decay_steps=100_000, batch_size=128,
             seed=args.seed, device=args.device,
         )
         print(f"Device: {agent.device} | {args.episodes} greedy games per evaluation")

@@ -28,11 +28,12 @@ from scripts.dqn import NaiveDeepQLearningAgent, ReplayBuffer
 from scripts.features import one_hot
 from scripts.agent import Agent
 
-def make_q_network():
+def make_q_network(channels=32):
+    """Create a CNN with configurable convolutional width."""
     return make_cnn(
         shape=(14, 14),
         n_outputs=3,
-        channels=(32, 32, 64),
+        channels=(channels, channels, 2 * channels),
         strides=(1, 1, 1),
         hidden=(128,),
         in_channels=14,
@@ -44,19 +45,41 @@ def features(observations):
 class DQNAgent(NaiveDeepQLearningAgent):
     """DQN: deep Q-learning with a replay buffer and a target network."""
 
-    def __init__(self, make_q_network, features, n_actions, gamma, alpha, seed=None, epsilon=0.1, device= None, buffer_size=10_000, batch_size=128, tau=0.005):
+    def __init__(self, make_q_network, features, n_actions, gamma, alpha,
+        seed=None, epsilon=1.0, device=None, buffer_size=10_000,
+        batch_size=128, tau=0.005, epsilon_end=0.05, epsilon_decay_steps=100_000,
+    ):
         if device is None:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
         super().__init__(make_q_network, features, n_actions, gamma, alpha, seed, epsilon, device=device)
         self.buffer = ReplayBuffer(buffer_size)
         self.batch_size = batch_size
-        self.target_network = copy.deepcopy(self.q_network)  # θ⁻: a copy, with parameters of its own
+        self.target_network = copy.deepcopy(self.q_network)
         self.tau = tau
+
+        # Linear epsilon decay
+        if not 0 <= epsilon_end <= epsilon <= 1:
+            raise ValueError("Expected 0 <= epsilon_end <= epsilon <= 1")
+
+        if epsilon_decay_steps < 1:
+            raise ValueError("epsilon_decay_steps must be positive")
+
+        self.epsilon_start = epsilon
+        self.epsilon_end = epsilon_end
+        self.epsilon_decay_steps = epsilon_decay_steps
+        self.training_steps = 0
 
     def update(self, *rollout):
         states, actions, rewards, terminations, _, _ = rollout
         for t in range(len(actions)):  # t = 0 alone when called after every step
             self.buffer.push(states[t], actions[t], rewards[t], states[t + 1], terminations[t])
+
+        # Linear epsilon decay based on environment steps
+        self.training_steps += len(actions)
+        progress = min(self.training_steps / self.epsilon_decay_steps, 1.0)
+        self.epsilon = self.epsilon_end + (1 - progress) * (self.epsilon_start - self.epsilon_end)
+        
         if len(self.buffer) >= self.batch_size:
             states, actions, rewards, next_states, terminations = self.buffer.sample(self.batch_size, self.rng, device=self.device)
             with torch.no_grad(): 
