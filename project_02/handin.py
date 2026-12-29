@@ -50,6 +50,7 @@ class DQNAgent(NaiveDeepQLearningAgent):
         seed=None, epsilon=1.0, device=None, buffer_size=100_000,
         batch_size=128, tau=0.005, epsilon_end=0.05,
         epsilon_decay_steps=100_000, learning_starts=5_000,
+        train_freq=4
     ):
         if device is None:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -66,6 +67,9 @@ class DQNAgent(NaiveDeepQLearningAgent):
         self.target_network = copy.deepcopy(self.q_network)
         self.tau = tau
         self.max_grad_norm = 10.0
+        if train_freq < 1:
+            raise ValueError("train_freq must be positive")
+        self.train_freq = train_freq
 
         # Linear epsilon decay
         if not 0 <= epsilon_end <= epsilon <= 1:
@@ -90,7 +94,7 @@ class DQNAgent(NaiveDeepQLearningAgent):
         self.epsilon = self.epsilon_end + (1 - progress) * (self.epsilon_start - self.epsilon_end)
         
         # Start learning only after collecting enough experience
-        if len(self.buffer) >= self.learning_starts:
+        if (len(self.buffer) >= self.learning_starts and (self.training_steps - self.learning_starts) % self.train_freq == 0):
             states, actions, rewards, next_states, terminations = self.buffer.sample(self.batch_size, self.rng, device=self.device)
             with torch.no_grad(): 
                 targets = rewards + (1 - terminations.float()) * self.gamma * self.target_network(self.features(next_states)).max(dim=1).values

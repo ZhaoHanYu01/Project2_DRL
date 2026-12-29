@@ -202,6 +202,7 @@ def main():
             buffer_size=100_000, learning_starts=args.learning_starts,
             epsilon_decay_steps=100_000, batch_size=128,
             seed=args.seed, device=args.device,
+            tau=0.005, train_freq=4
         )
         config = {
             **vars(args),
@@ -218,6 +219,7 @@ def main():
             "epsilon_end": agent.epsilon_end,
             "epsilon_decay_steps": agent.epsilon_decay_steps,
             "network": str(agent.q_network),
+            "train_freq": agent.train_freq,
         }
         with (directory / "config.json").open("w", encoding="utf-8") as file:
             json.dump(config, file, indent=2)
