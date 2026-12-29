@@ -13,3 +13,8 @@ build/
 
 # editor settings: each machine has its own
 .vscode/
+
+# Project 02 training results
+/project_02/results/
+/project_02/agent.pt
+/project_02/handin.zip

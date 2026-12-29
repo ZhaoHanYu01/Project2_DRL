@@ -18,18 +18,18 @@ To watch your hand-in play before you hand it in, run from the repository's root
 """
 
 import copy
-import numpy as np
 import torch
+from pathlib import Path
+
+from torch import nn
 
 from scripts.architecture import make_cnn
 from scripts.dqn import NaiveDeepQLearningAgent, ReplayBuffer
 from scripts.features import one_hot
 from scripts.agent import Agent
 
-def make_q_network():
-    """Create a fresh CNN that predicts one Q-value per action."""
-    cnn = make_cnn(shape=(14, 14), n_outputs=3, channels=(16, 16), strides=(1, 1), in_channels=14)
-    return cnn
+def make_q_network(channels=16):
+    return make_cnn(shape=(14, 14), n_outputs=3, channels=(channels, channels), strides=(1, 1), in_channels=14,)
 
 def features(observations):
     return one_hot(observations).flatten(-4, -3)  # works with and without a batch dimension
@@ -63,7 +63,23 @@ class DQNAgent(NaiveDeepQLearningAgent):
                 for target_parameter, parameter in zip(self.target_network.parameters(), self.q_network.parameters()):
                     target_parameter.lerp_(parameter, self.tau)  # θ⁻ ← (1 - τ) θ⁻ + τ θ
 
+class GreedyAgent(Agent):
+    """The trained policy only: no optimizer, target network or replay buffer."""
+    def __init__(self, q_network):
+        self.q_network = q_network.eval()
+
+    @torch.inference_mode()
+    def forward(self, observation, deterministic: bool = False) -> int:
+        # Even with the default argument, a competition agent never explores.
+        q_values = self.q_network(features(observation)[None])
+        return int(q_values[0].argmax().item())
 
 def load_agent() -> Agent:
-    """Your agent with its trained weights loaded."""
-    raise NotImplementedError
+    path = Path(__file__).with_name("agent.pt")
+    if not path.is_file():
+        raise FileNotFoundError(f"Copy a trained best.pt to {path} before playing.")
+    torch.set_num_threads(1)
+    weights = torch.load(path, map_location="cpu", weights_only=True)
+    network = make_q_network(channels=weights["0.weight"].shape[0])
+    network.load_state_dict(weights)
+    return GreedyAgent(network)

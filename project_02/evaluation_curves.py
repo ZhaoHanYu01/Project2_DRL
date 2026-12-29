@@ -1,17 +1,8 @@
-"""Project 02, Assignment 1.2: train Snake DQN and compare the two score curves.
-
-Run from project_02 with your implemented handin.py:
-    uv run --extra deep --extra fast python evaluation_curves.py
-    uv run --extra deep --extra fast python evaluation_curves.py --steps 50000 --interval 5000
-
-Adapted from Project 01's test.py, learning_curves.py and evaluation_curves.py.
-The agent stays in handin.py. This script starts a fresh run, not a loaded competition agent.
-"""
-
 import argparse
 import csv
 from contextlib import closing
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import gymnasium as gym
@@ -56,16 +47,23 @@ def evaluate_agent(agent, n_episodes=20, seed=EVAL_SEED):
     return float(np.mean(scores))
 
 
-def train_single_run(env, agent, steps, interval, episodes, seed):
+def train_single_run(env, agent, steps, interval, episodes, seed, directory):
     """Measure the untrained policy, then train continuously between evaluations."""
     history = []
     episode_scores = []
-    
+    best_score = -np.inf
+
     def record(step):
+        nonlocal best_score
         # Only count training games that actually ended in this interval.
         training = float(np.mean(episode_scores)) if episode_scores else np.nan
         evaluation = evaluate_agent(agent, n_episodes=episodes)
         history.append((step, len(episode_scores), training, evaluation))
+        # Step zero is a reference, never a trained checkpoint. Prefer later ties.
+        if step >= agent.batch_size and evaluation >= best_score:
+            save_weights(agent.q_network, directory / "best.pt")
+            best_score = evaluation
+            print(f"  Saved best.pt at {step:,} steps (score {evaluation:.2f})", flush=True)
         train_text = f"{training:.2f}" if episode_scores else "  --"
         print(f"{step:>8,} steps | training: {train_text} ({len(episode_scores)} games)"
               f" | evaluation: {evaluation:.2f}", flush=True)
@@ -108,36 +106,44 @@ def save_results(history, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--steps", type=int, default=10_000)
+    parser.add_argument("--steps", type=int, default=1_000_000)
     parser.add_argument("--interval", type=int, default=2_000, help="Steps between evaluations")
     parser.add_argument("--episodes", type=int, default=20, help="Games per evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Training seed only")
-    parser.add_argument("--device", choices=("cpu", "cuda"),
-                        default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--channels", type=int, default=16, help="Filters in each convolution")
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
-    if min(args.steps, args.interval, args.episodes) < 1:
-        parser.error("steps, interval and episodes must all be positive.")
+    if min(args.steps, args.interval, args.episodes, args.channels) < 1:
+        parser.error("steps, interval, episodes and channels must all be positive.")
     if not 0 <= args.seed < 2**32:
         parser.error("seed must be between 0 and 2**32 - 1.")
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is unavailable. Try --device cpu.")
+    if args.steps < 128:
+        parser.error("Use at least 128 steps for the first gradient update.")
+    directory = RESULTS_DIR / datetime.now().strftime(
+        f"cnn{args.channels}_seed{args.seed}_%Y%m%d_%H%M%S_%f"
+    )
+    directory.mkdir(parents=True, exist_ok=False)
+    print(f"Run directory: {directory}", flush=True)
 
     torch.manual_seed(args.seed)
     torch.set_num_threads(1)  # small CNN, one board per action
     with closing(gym.make(ENV_ID)) as env:
         # Same starting parameters as the 128-step smoke test.
         agent = DQNAgent(
-            make_q_network=make_q_network, features=features, n_actions=env.action_space.n,
+            make_q_network=partial(make_q_network, channels=args.channels),
+            features=features, n_actions=env.action_space.n,
             gamma=0.99, alpha=0.001, epsilon=0.1, batch_size=128,
             seed=args.seed, device=args.device,
         )
         print(f"Device: {agent.device} | {args.episodes} greedy games per evaluation")
-        history = train_single_run(env, agent, args.steps, args.interval, args.episodes, args.seed)
+        history = train_single_run(
+            env, agent, args.steps, args.interval, args.episodes, args.seed, directory
+        )
 
     # Keep every run separate; never replace the competition weights beside handin.py.
-    directory = RESULTS_DIR / datetime.now().strftime(f"seed{args.seed}_%Y%m%d_%H%M%S_%f")
-    directory.mkdir(parents=True, exist_ok=False)
-    save_weights(agent.q_network, directory / "agent.pt")
+    save_weights(agent.q_network, directory / "final.pt")
     save_results(history, directory)
     before, after = history[0][-1], history[-1][-1]
     print(f"Mean evaluation score: {before:.2f} -> {after:.2f} (change {after - before:+.2f})")
