@@ -20,13 +20,15 @@ To watch your hand-in play before you hand it in, run from the repository's root
 import copy
 import torch
 from pathlib import Path
+import numpy as np
 
 from torch import nn
 
-from scripts.architecture import make_cnn
+from scripts.architecture import make_cnn, MoveNet
 from scripts.dqn import NaiveDeepQLearningAgent, ReplayBuffer
 from scripts.features import one_hot
 from scripts.agent import Agent
+from scripts.move_features import encode 
 
 def make_q_network(channels=32):
     """Create a CNN with configurable convolutional width."""
@@ -42,6 +44,7 @@ def make_q_network(channels=32):
 def features(observations):
     return one_hot(observations).flatten(-4, -3)  # works with and without a batch dimension
 
+# first attempt without feature engineering
 class DQNAgent(NaiveDeepQLearningAgent):
     """DQN: deep Q-learning with a replay buffer and a target network."""
 
@@ -124,6 +127,46 @@ class DQNAgent(NaiveDeepQLearningAgent):
         else:
             return None  # Not enough experience to update yet
 
+class FeatureAgent(DQNAgent):
+    """DQN with a shared MLP and precomputed move features."""
+
+    def __init__(self, *, gamma=0.99, alpha=0.001, **kwargs):
+
+        super().__init__(
+            make_q_network=MoveNet,
+            features=nn.Identity(),
+            n_actions=3,
+            gamma=gamma,
+            alpha=alpha,
+            **kwargs,
+        )
+
+        # Cache the most recently encoded observation
+        self._last_obs = None
+        self._last_rows = None
+
+    def _encode(self, obs):
+        """Reuse the feature matrix for an unchanged observation."""
+
+        if self._last_obs is None or not np.array_equal(obs, self._last_obs):
+            self._last_rows = encode(obs)
+            self._last_obs = obs.copy()
+
+        return self._last_rows
+
+    def forward(self, observation, deterministic=False):
+        """Extract features before selecting an action."""
+
+        rows = self._encode(observation)
+        return super().forward(rows,deterministic=deterministic)
+
+    def update(self, observations, *rest):
+        """Store encoded features in the replay buffer."""
+
+        rows = np.stack([self._encode(obs) for obs in observations])
+
+        return super().update(rows, *rest)
+
 class GreedyAgent(Agent):
     """The trained policy only: no optimizer, target network or replay buffer."""
     def __init__(self, q_network):
@@ -135,12 +178,49 @@ class GreedyAgent(Agent):
         q_values = self.q_network(features(observation)[None])
         return int(q_values[0].argmax().item())
 
+class GreedyAgent(Agent):
+    """Trained policy for competition without exploration."""
+
+    def __init__(self, q_network):
+        self.q_network = q_network.eval()
+
+    @torch.inference_mode()
+    def forward(self, observation, deterministic: bool = False) -> int:
+
+        # Feature-engineered MLP
+        if isinstance(self.q_network, MoveNet):
+            x = torch.from_numpy(encode(observation))
+
+        # Original CNN
+        else:
+            x = features(observation)
+
+        # Add batch dimension and estimate Q-values
+        q_values = self.q_network(x[None])
+
+        return int(q_values[0].argmax().item())
+
 def load_agent() -> Agent:
+
     path = Path(__file__).with_name("agent.pt")
+
     if not path.is_file():
-        raise FileNotFoundError(f"Copy a trained best.pt to {path} before playing.")
+        raise FileNotFoundError(
+            f"Copy a trained best.pt to {path} before playing."
+        )
+
     torch.set_num_threads(1)
-    weights = torch.load(path, map_location="cpu", weights_only=True)
-    network = make_q_network(channels=weights["0.weight"].shape[0])
+
+    weights = torch.load(path,map_location="cpu",weights_only=True)
+
+    # Identify the architecture from the first layer
+    first = weights["0.weight"]
+
+    if first.ndim == 2:
+        network = MoveNet()
+
+    else:
+        network = make_q_network(channels=first.shape[0])
+
     network.load_state_dict(weights)
     return GreedyAgent(network)
