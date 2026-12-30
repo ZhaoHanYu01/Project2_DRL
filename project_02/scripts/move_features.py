@@ -5,11 +5,12 @@ from scripts.features import STEPS, heading
 from snake.control import OBS_FOOD, OBS_SELF_HEAD, PASSABLE, OBS_OPP_HEAD
 from snake.control.actions import direction_after
 
-N_FEATURES = 5
+N_FEATURES = 6
 AREA_CAP = 20
+FOOD_DECAY = 0.8
 
 def neighbours(r, c, height, width):
-    """Return all valid diagonal neighbours of a cell."""
+    """Return all valid orthogonal neighbours of a cell."""
 
     adjacent = []
 
@@ -23,62 +24,74 @@ def neighbours(r, c, height, width):
 
     return adjacent
 
-def reachable_area(board, start_r, start_c):
-    """Count reachable cells using BFS, capped at AREA_CAP."""
+def explore(board, start_r, start_c, has_food):
+    """Calculate reachable area and shortest distance to food."""
 
     height, width = board.shape
 
-    # Initialize the starting position
     start = (start_r, start_c)
 
-    # Keep track of discovered cells
     visited = {start}
 
-    # FIFO queue for BFS
-    queue = deque([start])
+    queue = deque([(start_r, start_c, 0)])
+
+    food_distance = None
 
     while queue:
 
-        # Get the next cell to explore
-        r, c = queue.popleft()
+        r, c, distance = queue.popleft()
 
-        # Explore adjacent cells
+        # Detect nearest reachable food
+        if food_distance is None and board[r, c] == OBS_FOOD:
+            food_distance = distance
+
+        # Early termination
+        if len(visited) >= AREA_CAP and (food_distance is not None or not has_food):
+            break
+
+        # Explore neighbours
         for nr, nc in neighbours(r, c, height, width):
 
-            # Skip previously discovered cells
             if (nr, nc) in visited:
                 continue
 
-            # Skip occupied cells
             if board[nr, nc] not in PASSABLE:
                 continue
 
-            # Register the newly discovered cell
             visited.add((nr, nc))
 
-            # Stop once enough space has been found
-            if len(visited) >= AREA_CAP:
-                return AREA_CAP
+            queue.append((nr, nc, distance + 1))
 
-            # Explore this cell later
-            queue.append((nr, nc))
+    area = min(len(visited), AREA_CAP)
 
-    return len(visited)
+    return area, food_distance
+
 
 def encode(obs):
+    """Extract six action-relative features from a Snake observation."""
+
     rows = np.zeros((3, N_FEATURES), dtype=np.float32)
 
+    # Determine current heading
     facing = int(heading(obs))
 
+    # Dead snake
     if facing == -1:
         return rows
 
+    # Current board
     board = obs[-1]
     height, width = board.shape
 
+    # Check whether food exists
+    has_food = np.any(board == OBS_FOOD)
+
+    # Find our snake's head
     y, x = np.argwhere(board == OBS_SELF_HEAD)[0]
 
+    # Evaluate forward, left and right
     for action in range(3):
+
         direction = direction_after(action, facing)
 
         dy, dx = STEPS[direction]
@@ -110,8 +123,14 @@ def encode(obs):
         available_exits = sum(board[nr, nc] in PASSABLE for nr, nc in adjacent)
         rows[action, 3] = available_exits / 3.0
 
-        # Feature 4: Reachable area using BFS
-        area = reachable_area(board, r, c)
+        # BFS for remaining features
+        area, food_distance = explore(board, r, c, has_food)
+
+        # Feature 4: Reachable area
         rows[action, 4] = area / AREA_CAP
+
+        # Feature 5: Food proximity
+        if food_distance is not None:
+            rows[action, 5] = FOOD_DECAY ** food_distance
 
     return rows
