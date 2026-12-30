@@ -173,7 +173,7 @@ def save_plot(history, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--steps", type=int, default=1_000_000)
+    parser.add_argument("--steps", type=int, default=1_000_000,help="Total training steps. Epsilon decays over the first 40%%, including replay warm-up.")
     parser.add_argument("--interval", type=int, default=2_000, help="Steps between evaluations")
     parser.add_argument("--episodes", type=int, default=20, help="Games per evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Training seed only")
@@ -206,6 +206,7 @@ def main():
     torch.set_num_threads(1)  # small MLP, one board per action
     with closing(gym.make(ENV_ID)) as env:
         agent = FeatureAgent(
+            epsilon_decay_steps=int(args.steps * 0.4),
             buffer_size=BUFFER_SIZE,
             batch_size=BATCH_SIZE,
             learning_starts=args.learning_starts,
