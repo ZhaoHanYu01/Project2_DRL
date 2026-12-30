@@ -2,11 +2,12 @@ from collections import deque
 import numpy as np
 
 from scripts.features import STEPS, heading
-from snake.control import OBS_FOOD, OBS_SELF_HEAD, PASSABLE, OBS_OPP_HEAD
+from snake.control import OBS_FOOD, OBS_SELF_HEAD, PASSABLE, OBS_OPP_HEAD, OBS_SELF_BODY
 from snake.control.actions import direction_after
+from snake.core import board
 
 N_FEATURES = 6
-AREA_CAP = 20
+MIN_AREA_CAP = 20
 FOOD_DECAY = 0.8
 
 def neighbours(r, c, height, width):
@@ -24,7 +25,7 @@ def neighbours(r, c, height, width):
 
     return adjacent
 
-def explore(board, start_r, start_c, has_food):
+def explore(board, start_r, start_c, has_food, area_cap):
     """Calculate reachable area and shortest distance to food."""
 
     height, width = board.shape
@@ -46,7 +47,7 @@ def explore(board, start_r, start_c, has_food):
             food_distance = distance
 
         # Early termination
-        if len(visited) >= AREA_CAP and (food_distance is not None or not has_food):
+        if len(visited) >= area_cap and (food_distance is not None or not has_food):
             break
 
         # Explore neighbours
@@ -62,7 +63,7 @@ def explore(board, start_r, start_c, has_food):
 
             queue.append((nr, nc, distance + 1))
 
-    area = min(len(visited), AREA_CAP)
+    area = min(len(visited), area_cap)
 
     return area, food_distance
 
@@ -82,6 +83,12 @@ def encode(obs):
     # Current board
     board = obs[-1]
     height, width = board.shape
+
+    # Calculate current snake length    
+    length = 1 + np.count_nonzero(board == OBS_SELF_BODY)
+
+    # Dynamic BFS area cap
+    area_cap = max(MIN_AREA_CAP, length + 1)
 
     # Check whether food exists
     has_food = np.any(board == OBS_FOOD)
@@ -124,10 +131,10 @@ def encode(obs):
         rows[action, 3] = available_exits / 3.0
 
         # BFS for remaining features
-        area, food_distance = explore(board, r, c, has_food)
+        area, food_distance = explore(board, r, c, has_food, area_cap)
 
-        # Feature 4: Reachable area
-        rows[action, 4] = area / AREA_CAP
+        # Feature 4: Dynamic reachable area
+        rows[action, 4] = area / area_cap
 
         # Feature 5: Food proximity
         if food_distance is not None:
