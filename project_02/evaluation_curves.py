@@ -1,4 +1,4 @@
-"""Train Snake DQN and plot mean final scores over training steps.
+"""Train FeatureAgent (MoveNet) and plot mean final scores over training steps.
 
 Run from project_02 with
     uv run --extra deep --extra fast python evaluation_curves.py
@@ -9,24 +9,24 @@ import csv
 import json
 from contextlib import closing
 from datetime import datetime
-from functools import partial
 from pathlib import Path
 from time import perf_counter
 
 import gymnasium as gym
 import matplotlib.pyplot as plt
 import numpy as np
-import snake.env  # noqa: F401 - registers the Snake environments
+import snake.env  
 import torch
 
-from handin import DQNAgent, features, make_q_network
+from handin import FeatureAgent
 from scripts.checkpoint import save_weights
 from scripts.training import gymnasium_rollout_generator
-
 
 ENV_ID = "snake/tournament-14x14"
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 EVAL_SEED = 10_000
+BATCH_SIZE = 128
+BUFFER_SIZE = 100_000
 
 
 def evaluate_agent(agent, n_episodes=20, seed=EVAL_SEED):
@@ -152,15 +152,20 @@ def train_single_run(env, agent, steps, interval, episodes, seed, directory):
 
 
 def save_plot(history, directory):
-    """Refresh the learning curves from the recorded scores."""
+
+    """Plot exploratory training and greedy evaluation on separate axes."""
     steps, _, training, evaluation = np.asarray(history).T
-    fig, ax = plt.subplots(figsize=(8, 4.5))
-    ax.plot(steps, training, "o-", markersize=3, label="Training (with exploration)")
-    ax.plot(steps, evaluation, "o--", markersize=3, label="Evaluation (greedy)")
-    ax.set(title="Snake DQN — tournament 14×14", xlabel="Training environment steps",
-           ylabel="Mean final score per episode")
-    ax.grid(alpha=0.25)
-    ax.legend()
+    fig, axes = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
+
+    for ax, scores, title, color in (
+        (axes[0], training, "Training with exploration", "tab:blue"),
+        (axes[1], evaluation, "Greedy evaluation", "tab:orange"),
+    ):
+        ax.plot(steps, scores, "o-", color=color, markersize=3)
+        ax.set(title=title, ylabel="Mean food per episode")
+        ax.grid(alpha=0.25)
+
+    axes[1].set_xlabel("Training environment steps")
     fig.tight_layout()
     fig.savefig(directory / "learning_curves.png", dpi=200)
     plt.close(fig)
@@ -172,40 +177,44 @@ def main():
     parser.add_argument("--interval", type=int, default=2_000, help="Steps between evaluations")
     parser.add_argument("--episodes", type=int, default=20, help="Games per evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Training seed only")
-    parser.add_argument("--channels", type=int, default=32, help="Base CNN width")
-    parser.add_argument("--learning-starts", type=int, default=5_000, help="Number of transitions collected before learning starts")
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--learning-starts", type=int, default=5_000,
+        help="Number of transitions collected before learning starts",
+    )
+    parser.add_argument(
+        "--device", choices=("cpu", "cuda"),
+        default="cuda" if torch.cuda.is_available() else "cpu",
+    )
     args = parser.parse_args()
-    if min(args.steps, args.interval, args.episodes, args.channels) < 1:
-        parser.error("steps, interval, episodes and channels must all be positive.")
+    if min(args.steps, args.interval, args.episodes) < 1:
+        parser.error("steps, interval and episodes must all be positive.")
     if not 0 <= args.seed < 2**32:
         parser.error("seed must be between 0 and 2**32 - 1.")
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is unavailable. Try --device cpu.")
-    if not 128 <= args.learning_starts <= 100_000:
-        parser.error("--learning-starts must be between 128 and 100000.")
+    if not BATCH_SIZE <= args.learning_starts <= BUFFER_SIZE:
+        parser.error(f"--learning-starts must be between {BATCH_SIZE} and {BUFFER_SIZE}.")
     if args.steps < args.learning_starts:
         parser.error("--steps must be at least --learning-starts.")
     directory = RESULTS_DIR / datetime.now().strftime(
-        f"cnn{args.channels}_seed{args.seed}_%Y%m%d_%H%M%S_%f"
+        f"movenet_seed{args.seed}_%Y%m%d_%H%M%S_%f"
     )
     directory.mkdir(parents=True, exist_ok=False)
     print(f"Run directory: {directory}", flush=True)
 
     torch.manual_seed(args.seed)
-    torch.set_num_threads(1)  # small CNN, one board per action
+    torch.set_num_threads(1)  # small MLP, one board per action
     with closing(gym.make(ENV_ID)) as env:
-        agent = DQNAgent(
-            make_q_network=partial(make_q_network, channels=args.channels),
-            features=features, n_actions=env.action_space.n,
-            gamma=0.99, alpha=0.001, epsilon=1.0, epsilon_end=0.05,
-            buffer_size=100_000, learning_starts=args.learning_starts,
-            epsilon_decay_steps=100_000, batch_size=128,
-            seed=args.seed, device=args.device,
-            tau=0.005, train_freq=4
+        agent = FeatureAgent(
+            buffer_size=BUFFER_SIZE,
+            batch_size=BATCH_SIZE,
+            learning_starts=args.learning_starts,
+            seed=args.seed,
+            device=args.device,
         )
         config = {
             **vars(args),
+            "agent": type(agent).__name__,
             "env_id": ENV_ID,
             "eval_seed": EVAL_SEED,
             "gamma": agent.gamma,

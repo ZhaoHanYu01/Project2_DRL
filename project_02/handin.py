@@ -168,17 +168,6 @@ class FeatureAgent(DQNAgent):
         return super().update(rows, *rest)
 
 class GreedyAgent(Agent):
-    """The trained policy only: no optimizer, target network or replay buffer."""
-    def __init__(self, q_network):
-        self.q_network = q_network.eval()
-
-    @torch.inference_mode()
-    def forward(self, observation, deterministic: bool = False) -> int:
-        # Even with the default argument, a competition agent never explores.
-        q_values = self.q_network(features(observation)[None])
-        return int(q_values[0].argmax().item())
-
-class GreedyAgent(Agent):
     """Trained policy for competition without exploration."""
 
     def __init__(self, q_network):
