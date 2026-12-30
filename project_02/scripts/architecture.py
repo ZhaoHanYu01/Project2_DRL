@@ -6,6 +6,7 @@ import torch
 from torch import nn
 
 from snake.control import N_OBS_CODES
+from scripts.move_features import N_FEATURES
 
 
 def make_cnn(shape, n_outputs, channels=(16,), strides=(2,), hidden=(), in_channels=N_OBS_CODES):
@@ -27,3 +28,18 @@ def make_cnn(shape, n_outputs, channels=(16,), strides=(2,), hidden=(), in_chann
         layers += [nn.Linear(n_in, n_units), nn.ReLU()]
         n_in = n_units
     return nn.Sequential(*layers, nn.Linear(n_in, n_outputs))
+
+class MoveNet(nn.Sequential):
+    """Shared MLP that estimates a Q-value for each candidate action."""
+
+    def __init__(self):
+        super().__init__(
+            nn.Linear(N_FEATURES, 32),
+            nn.ReLU(),
+            nn.Linear(32, 32),
+            nn.ReLU(),
+            nn.Linear(32, 1),
+        )
+
+    def forward(self, rows):
+        return super().forward(rows).squeeze(-1)
