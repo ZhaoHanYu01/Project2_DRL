@@ -6,7 +6,7 @@ from snake.control import OBS_FOOD, OBS_SELF_HEAD, PASSABLE, OBS_OPP_HEAD, OBS_S
 from snake.control.actions import direction_after
 from snake.core import board
 
-N_FEATURES = 6
+N_FEATURES = 7
 MIN_AREA_CAP = 20
 FOOD_DECAY = 0.8
 
@@ -26,7 +26,7 @@ def neighbours(r, c, height, width):
     return adjacent
 
 def explore(board, start_r, start_c, has_food, area_cap):
-    """Calculate reachable area and shortest distance to food."""
+    """Calculate reachable area, shortest food distance and tail reachability."""
 
     height, width = board.shape
 
@@ -37,6 +37,7 @@ def explore(board, start_r, start_c, has_food, area_cap):
     queue = deque([(start_r, start_c, 0)])
 
     food_distance = None
+    tail_reachable = False
 
     while queue:
 
@@ -47,7 +48,7 @@ def explore(board, start_r, start_c, has_food, area_cap):
             food_distance = distance
 
         # Early termination
-        if len(visited) >= area_cap and (food_distance is not None or not has_food):
+        if tail_reachable and len(visited) >= area_cap and (food_distance is not None or not has_food):
             break
 
         # Explore neighbours
@@ -55,6 +56,13 @@ def explore(board, start_r, start_c, has_food, area_cap):
 
             if (nr, nc) in visited:
                 continue
+
+            # Only the tail can have just one neighbouring snake segment.
+            if not tail_reachable and board[nr, nc] == OBS_SELF_BODY:
+                tail_reachable = sum(
+                    board[cell] in (OBS_SELF_HEAD, OBS_SELF_BODY)
+                    for cell in neighbours(nr, nc, height, width)
+                ) == 1
 
             if board[nr, nc] not in PASSABLE:
                 continue
@@ -65,7 +73,7 @@ def explore(board, start_r, start_c, has_food, area_cap):
 
     area = min(len(visited), area_cap)
 
-    return area, food_distance
+    return area, food_distance, tail_reachable
 
 
 def encode(obs):
@@ -131,7 +139,7 @@ def encode(obs):
         rows[action, 3] = available_exits / 3.0
 
         # BFS for remaining features
-        area, food_distance = explore(board, r, c, has_food, area_cap)
+        area, food_distance, tail_reachable = explore(board, r, c, has_food, area_cap)
 
         # Feature 4: Dynamic reachable area
         rows[action, 4] = area / area_cap
@@ -140,4 +148,7 @@ def encode(obs):
         if food_distance is not None:
             rows[action, 5] = FOOD_DECAY ** food_distance
 
+        # Feature 6: Snake tail reachability
+        rows[action, 6] = float(tail_reachable)
+    
     return rows

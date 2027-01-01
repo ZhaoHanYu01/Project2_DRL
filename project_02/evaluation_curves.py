@@ -174,13 +174,10 @@ def save_plot(history, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--steps", type=int, default=1_000_000,help="Total training steps. Epsilon decays over the first 40%%, including replay warm-up.")
-    parser.add_argument("--interval", type=int, default=2_000, help="Steps between evaluations")
-    parser.add_argument("--episodes", type=int, default=20, help="Games per evaluation")
+    parser.add_argument("--interval", type=int, default=25_000, help="Steps between evaluations")
+    parser.add_argument("--episodes", type=int, default=50, help="Games per evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Training seed only")
-    parser.add_argument(
-        "--learning-starts", type=int, default=5_000,
-        help="Number of transitions collected before learning starts",
-    )
+    parser.add_argument("--learning-starts", type=int, default=5_000, help="Number of transitions collected before learning starts")
     parser.add_argument(
         "--device", choices=("cpu", "cuda"),
         default="cuda" if torch.cuda.is_available() else "cpu",
