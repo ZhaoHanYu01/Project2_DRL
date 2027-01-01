@@ -178,10 +178,7 @@ def main():
     parser.add_argument("--episodes", type=int, default=50, help="Games per evaluation")
     parser.add_argument("--seed", type=int, default=0, help="Training seed only")
     parser.add_argument("--learning-starts", type=int, default=5_000, help="Number of transitions collected before learning starts")
-    parser.add_argument(
-        "--device", choices=("cpu", "cuda"),
-        default="cuda" if torch.cuda.is_available() else "cpu",
-    )
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda" if torch.cuda.is_available() else "cpu",)
     args = parser.parse_args()
     if min(args.steps, args.interval, args.episodes) < 1:
         parser.error("steps, interval and episodes must all be positive.")
@@ -203,7 +200,7 @@ def main():
     torch.set_num_threads(1)  # small MLP, one board per action
     with closing(gym.make(ENV_ID)) as env:
         agent = FeatureAgent(
-            epsilon_decay_steps=int(args.steps * 0.4),
+            epsilon_decay_steps=int(args.steps * 0.3),
             buffer_size=BUFFER_SIZE,
             batch_size=BATCH_SIZE,
             learning_starts=args.learning_starts,
@@ -231,9 +228,7 @@ def main():
         with (directory / "config.json").open("w", encoding="utf-8") as file:
             json.dump(config, file, indent=2)
         print(f"Device: {agent.device} | {args.episodes} greedy games per evaluation")
-        history = train_single_run(
-            env, agent, args.steps, args.interval, args.episodes, args.seed, directory
-        )
+        history = train_single_run(env, agent, args.steps, args.interval, args.episodes, args.seed, directory)
 
     # Keep every run separate; never replace the competition weights beside handin.py.
     save_weights(agent.q_network, directory / "final.pt")
